@@ -1,0 +1,359 @@
+---
+title: "Association"
+author: "Quynh Nguyen"
+date: "2026-11-23"
+output:
+  word_document: default
+  html_document: default
+---
+
+```{r}
+#1. Define Objectives
+
+#Understanding customer purchasing behavior is very important for retail businesses to improve sales, manage inventory and develop effective marketing strategies. However, it is hard to fully explain which products customers tend to purchase together by analyzing individual product sales.
+
+#The UCI Online Retail dataset will be used to conduct association analysis and identify relationships between products that are frequenty bought together. By understanding these purchasing patterns, retailers can discover opportunities to improve cross-selling, product bundling, and promotional strategies.
+
+#2. Data Collection and Understanding 
+
+# install.packages(c("readxl", "dplyr", "ggplot2", "knitr"))
+
+library(readxl)
+library(dplyr)
+library(ggplot2)
+library(knitr)
+
+# Import the dataset
+retail <- read_excel("Online Retail.xlsx")
+
+# View the first six rows
+head(retail)
+
+# Check dataset dimensions
+dim(retail)
+
+# Examine variable names and data types
+str(retail)
+
+# Summary statistics
+summary(retail)
+
+
+#This dataset contains 541,909 records and 8 variables. It includes transaction details such as invoice numbers, product descriptions, quantities, prices, customer IDs, and countries.
+
+#This dataset is suitable for association analysis because it allows us to discover products frequently purchased together within the same transaction. 
+
+
+# Check missing values
+colSums(is.na(retail))
+
+# Count unique invoices
+n_distinct(retail$InvoiceNo)
+
+# Count unique products
+n_distinct(retail$StockCode)
+
+# Check number of countries
+n_distinct(retail$Country)
+
+# Check duplicate rows
+sum(duplicated(retail))
+
+head(retail)
+names(retail)
+
+#The analysis identified 25,900 unique invoices, 4,070 products, and transactions across 38 countries. There are missing value in two variables which are Description (1,454 records, 0.27%) and CustomerID (135,080 records, 24.93%). Additionally, 5,268 duplicate rows were identified.
+
+#For association analysis,product information is neccesary to identify purchasing patterns, so records with missing product descriptions will be removed. However, missing customer IDs values will be kept because the analysis focuses on products that are purchased together within the same invoice rather than individual customers.
+
+# 3. Data Cleaning & Preparation
+
+#Remove missing product names
+library(dplyr)
+
+retail_clean <- retail %>%
+  filter(!is.na(Description))
+
+#Remove cancelled transactions 
+retail_clean <- retail_clean %>%
+  filter(!grepl("^C", InvoiceNo))
+
+#Remove invalid quantities and prices
+retail_clean <- retail_clean %>%
+  filter(Quantity > 0, UnitPrice > 0)
+
+#Remove duplicate records
+retail_clean <- retail_clean %>%
+  distinct()
+
+#Check cleaned dataset
+# Original dataset
+nrow(retail)
+
+# Cleaned dataset
+nrow(retail_clean)
+
+# Check missing product descriptions
+sum(is.na(retail_clean$Description))
+
+# Check duplicates
+sum(duplicated(retail_clean))
+
+# Check remaining unique invoices
+n_distinct(retail_clean$InvoiceNo)
+
+# Check remaining unique products
+n_distinct(retail_clean$StockCode)
+
+library(arules)
+
+# Create unique invoice-product pairs
+basket_data <- retail_clean %>%
+  mutate(
+    InvoiceNo = as.character(InvoiceNo),
+    StockCode = as.character(StockCode)
+  ) %>%
+  select(InvoiceNo, StockCode) %>%
+  distinct()
+
+# Group products by invoice
+basket_list <- split(
+  basket_data$StockCode,
+  basket_data$InvoiceNo
+)
+
+# Convert to transaction format
+transactions <- as(basket_list, "transactions")
+
+# Check transaction summary
+summary(transactions)
+
+# View first five baskets
+inspect(head(transactions, 5))
+
+#Records with missing values of product descriptions, canceled transactions, nonpositive quantities, and nonpositive unit prices were excluded to improve the data quality. Duplicate records were also removed to reduce potential duplication.
+
+#The cleaned data was grouped by invoice number and converted into transaction baskets using unique product codes. This approach will allow the Apriori algorithm to identify frequently purchased product combinations.
+
+#4. Exploratory Data Analysis (EDA)
+
+#Top 10 Most Frequently Purchased Products
+
+library(dplyr)
+library(ggplot2)
+
+top_products <- retail_clean %>%
+  group_by(StockCode, Description) %>%
+  summarise(
+    Transactions = n_distinct(InvoiceNo),
+    .groups = "drop"
+  ) %>%
+  group_by(StockCode) %>%
+  slice_max(Transactions, n = 1, with_ties = FALSE) %>%
+  ungroup() %>%
+  arrange(desc(Transactions)) %>%
+  head(10)
+
+top_products
+
+ggplot(top_products,
+       aes(x = reorder(Description, Transactions),
+           y = Transactions)) +
+  geom_col(fill = "#E76F51") +
+  coord_flip() +
+  labs(
+    title = "Top 10 Most Frequently Purchased Products",
+    x = "Product",
+    y = "Number of Transactions"
+  ) +
+  theme_minimal()
+
+#Distribution of Basket Sizes
+
+basket_sizes <- basket_data %>%
+  count(InvoiceNo, name = "BasketSize")
+
+summary(basket_sizes$BasketSize)
+
+ggplot(basket_sizes,
+       aes(x = BasketSize)) +
+  geom_histogram(
+    binwidth = 1,
+    fill = "#2A9D8F",
+    color = "white"
+  ) +
+  coord_cartesian(xlim = c(0, 50)) +
+  labs(
+    title = "Distribution of Basket Sizes",
+    x = "Number of Different Products",
+    y = "Number of Transactions"
+  ) +
+  theme_minimal()
+
+#The analysis shows the most frequently purchased item was WHITE HANGING HEART T-LIGHT HOLDER with 2,189 transactions. The following item was JUMBO BAG RED RETROSPOT (2,089) and REGENCY CAKESTAND 3 TIER (1,988). These results indicate there is strong demand for decorative and gift-related products.
+
+#The basket size analysis showed an average of 26.03 different products per transaction, with a median of 15. There was approximately 50% of transactions included between 6 and 29 products. The maximum basket size shows 1,110, which indicates there are unusually large transactions, resulting in a right-skewed distribution. Overall, these findings suggest that there are opportunities for cross-selling and product bundling.
+
+#Monthly Transaction Trends
+
+library(lubridate)
+
+monthly_sales <- retail_clean %>%
+  mutate(
+    Month = floor_date(as.Date(InvoiceDate), "month")
+  ) %>%
+  group_by(Month) %>%
+  summarise(
+    Transactions = n_distinct(InvoiceNo),
+    .groups = "drop"
+  )
+
+monthly_sales
+
+ggplot(monthly_sales,
+       aes(x = Month, y = Transactions)) +
+  geom_line(color = "#264653", linewidth = 1) +
+  geom_point(color = "#E76F51", size = 2) +
+  labs(
+    title = "Monthly Transaction Trends",
+    x = "Month",
+    y = "Number of Transactions"
+  ) +
+  theme_minimal()
+
+#Transaction Distribution by Country
+
+top_countries <- retail_clean %>%
+  group_by(Country) %>%
+  summarise(
+    Transactions = n_distinct(InvoiceNo),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(Transactions)) %>%
+  head(10)
+
+top_countries
+
+ggplot(top_countries,
+       aes(x = reorder(Country, Transactions),
+           y = Transactions)) +
+  geom_col(fill = "#457B9D") +
+  coord_flip() +
+  labs(
+    title = "Top 10 Countries by Transaction Volume",
+    x = "Country",
+    y = "Number of Transactions"
+  ) +
+  theme_minimal()
+
+#In the monthly transaction analysis, purchasing activity has some fluctuations throughout the year. The transactions increasing from 1,086 in January 2011 to 2,769 in November 2011. This suggests that there was a stronger purchasing activity toward the holiday season. Transactions decreased to 819 in December 2011, although this is because the dataset only includes records through December 9.
+
+#The geographic analysis showed that the United Kingdom has the highest transaction numbers with 18,019 transactions, followed by Germany (457) and France (392). This is suggesting that the retailer's transactions were significantly concentrated in the UK market. Overall, these findings suggest that purchasing patterns may be influenced by seasonal demand and geographic location.
+
+#5. Data Modeling & Analysis
+
+#Apriori Algorithm
+
+library(arules)
+library(dplyr)
+
+# Check transaction data
+summary(transactions)
+
+# Run Apriori algorithm
+rules <- apriori(
+  transactions,
+  parameter = list(
+    supp = 0.01,
+    conf = 0.5,
+    minlen = 2,
+    target = "rules"
+  )
+)
+
+# Number of association rules
+length(rules)
+
+# View the first 10 rules
+inspect(head(rules, 10))
+
+#The Apriori algorithm generated 919 association rules using a minimum support threshold of 1% and confidence threshold of 50%. The results show that there are several strong relationships between products purchased together. For example, the rule {23254} → {23256} achieved a support of 1.14%, confidence of 76.25%, and lift of 41.36, indicating a strong positive association. Another one is {22919} → {22916}, had a confidence of 85.83% and lift of 72.29. 
+
+#Below analysis will identify the products involved.
+
+retail_clean %>%
+  filter(StockCode %in% c(
+    "23254", "23256",
+    "84997C", "84997D",
+    "22919", "22916"
+  )) %>%
+  distinct(StockCode, Description) %>%
+  arrange(StockCode)
+
+#The association analysis identified strong relationships between complementary or similar products. For example, customers purchasing Dolly Girl Cutlery also purchased Spaceboy Cutlery in 76.25% of those transactions, with a lift of 41.36. Similarly, customers purchasing Mint Herb Markers also purchased Thyme Herb Markers in 85.83% of transactions, with a lift of 72.29. These findings suggest that customers frequently purchase related products together, creating potential opportunities for product bundling, cross-selling, and targeted promotions.
+
+# Sort rules by lift
+rules_lift <- sort(rules, by = "lift", decreasing = TRUE)
+
+# Display top 10 rules
+inspect(head(rules_lift, 10))
+
+# Sort rules by confidence
+rules_conf <- sort(rules, by = "confidence", decreasing = TRUE)
+
+# Display top 10 rules
+inspect(head(rules_conf, 10))
+
+library(knitr)
+
+# Convert rules into a data frame
+rules_df <- as(rules_lift, "data.frame")
+
+# Display top 10 rules
+kable(
+  head(rules_df, 10),
+  digits = 3,
+  caption = "Top 10 Association Rules Ranked by Lift"
+)
+
+#The top 10 association rules demonstrated strong relationships between products, with lift values ranging from 75.13 to 79.52 and confidence levels ranging from around 89.5% to 95.3%. The strongest rule, {22917, 22918} → {22916}, achieved a confidence of 94.4%, lift of 79.52, and support of approximately 1.0%, representing 203 transactions. These results suggest that certain products are frequently purchased together and may provide opportunities for cross-selling and product bundling. However, the support value of 1.0% indicate that these associations apply to a small proportion of overall transactions.
+
+
+#The scatterplot
+
+library(ggplot2)
+
+rules_df <- as(rules, "data.frame")
+
+ggplot(rules_df,
+       aes(x = support, y = confidence, color = lift)) +
+  geom_point(size = 2.5, alpha = 0.7) +
+  scale_color_gradient(
+    low = "#2A9D8F",
+    high = "#E76F51"
+  ) +
+  labs(
+    title = "Association Rules: Support vs. Confidence",
+    x = "Support",
+    y = "Confidence",
+    color = "Lift"
+  ) +
+  theme_minimal()
+
+#The scatterplot illustrates the relationship between support, confidence, and lift across the 919 association rules. Most rules are concentrated at relatively low support levels (1%–2%), while confidence varies from 50% to approximately 98%. Rules with higher lift values tend to have higher confidence values but low-support region values. This is indicating strong associations between products that occur in a smaller proportion of transactions. These findings suggest that the retailer could use these relationships for targeted cross-selling and product bundling. However, both the strength and frequency of associations should be considered when selecting rules for business applications.
+
+
+#6. Recommendation
+
+#The association analysis identified meaningful relationships between products that could support improved retail strategies. The opportunites for product bundling and cross-sellings are highly suggested based on strong associations among herb markers and children's cutlery products. The retail businesses should introduce some complementary product recommendations, from there, develop targeted promotions, and coordinate inventory planning for frequently purchased combinations. Based on the analysis, there were many rules that had relatively low support. This suggests that retailers should focus on targeting relevant customer segments first rather than the entire customer base. They should also monitor sales performance and customer responses closely to evaluate the effectiveness of these recommendations. Overall, association analysis provides valuable insights into purchasing behavior and supports more informed marketing and inventory decisions.
+
+
+#7. Reference
+
+#Chen, D. (2015). Online Retail [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5BW33
+
+#DataCamp. (2018, August 21). *Market basket analysis using R*. https://www.datacamp.com/tutorial/market-basket-analysis-r
+
+#OpenAI. (2026). *ChatGPT* [Large language model]. https://chatgpt.com/
+```
+
